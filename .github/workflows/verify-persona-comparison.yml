@@ -1,0 +1,41 @@
+name: Verify Codex persona on the storage PR base
+on:
+  push:
+    branches:
+      - codex/verify-persona-70ae895
+permissions:
+  contents: read
+jobs:
+  persona:
+    name: Persona (${{ matrix.variant }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: master
+            sha: 70ae895d3815ec95cb457b3ae35b594bd3d6effa
+          - variant: candidate
+            sha: 75f11018c9ac511c3eef6366c6384f320f623fd2
+    env:
+      npm_config_fetch_retries: '5'
+      npm_config_fetch_retry_mintimeout: '5000'
+      npm_config_fetch_retry_maxtimeout: '60000'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm install --global @openai/codex@0.147.0
+      - run: codex --version
+      - run: npm ci
+      - run: npm run build
+      - name: Check URL and launcher continuity
+        env:
+          ACP_TEST_E2E_FAKE: '1'
+        run: node --import tsx --test tests/e2e/e2e-codex-persona.test.ts

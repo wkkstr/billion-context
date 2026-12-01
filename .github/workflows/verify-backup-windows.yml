@@ -1,0 +1,42 @@
+name: Verify backup PR Windows shard 1
+on:
+  push:
+    branches: [codex/verify-8052-windows-shard1]
+permissions:
+  contents: read
+jobs:
+  tests:
+    name: Windows shard 1 (Node 24)
+    runs-on: windows-latest
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 0082f055d4164f25b2c9e2e3895c84571ee361bb
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm install --ignore-scripts --no-fund --no-audit
+      - name: Run the CI shard and report the active test files
+        env:
+          ACP_TEST_CLAUDE_NATIVE: '1'
+          CI_TEST_SHARD: '1/5'
+        shell: pwsh
+        run: |
+          $outPath = Join-Path $env:RUNNER_TEMP 'shard1-stdout.log'
+          $errPath = Join-Path $env:RUNNER_TEMP 'shard1-stderr.log'
+          $node = (Get-Command node.exe).Source
+          $proc = Start-Process -FilePath $node -ArgumentList 'scripts/run-ci-tests.mjs' -PassThru -WindowStyle Hidden -RedirectStandardOutput $outPath -RedirectStandardError $errPath
+          while (-not $proc.WaitForExit(25000)) {
+            $workers = Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" | ForEach-Object {
+              if ($_.CommandLine -notmatch ' --test ' -and $_.CommandLine -match '(?i)[\\/]([^\\/" ]+\.test\.ts)"?\s*$') { $Matches[1] }
+            }
+            Write-Host ("Active test files: " + (($workers | Sort-Object -Unique) -join ', '))
+            Get-Content -LiteralPath $outPath -Tail 25 | Select-String -Pattern '^ok |^not ok |^\[ci-tests\]' | Select-Object -Last 1
+          }
+          $proc.WaitForExit()
+          Get-Content -LiteralPath $outPath | Select-String -Pattern '^\[ci-tests\]|^not ok |^# (pass|fail|cancelled|skipped) '
+          Get-Content -LiteralPath $errPath | Select-String -Pattern '^\[ci-tests\]|^::error'
+          exit $proc.ExitCode
